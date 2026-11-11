@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { bookDraftSchema } from '../src/domain/index.js';
 import {
   KNOWN_ISBN,
   KNOWN_TITLE,
@@ -241,6 +242,103 @@ describe('BooksController (e2e)', () => {
       .expect(200);
     expect(res.body.currency).toBe('GBP');
     expect(res.body.title).toBe('y');
+  });
+
+  describe('every draft field round-trips through POST, GET, PATCH and PUT', () => {
+    const full = {
+      isbn: 'allfields-1',
+      title: 'Title A',
+      subtitle: 'Subtitle A',
+      abstract: 'Abstract A',
+      author: 'Author A',
+      publisher: 'Publisher A',
+      price: 12.5,
+      currency: 'USD',
+      numPages: 321,
+      cover: 'https://example.com/a.png',
+      userId: 1,
+      publishedAt: '2020-02-02',
+      coAuthors: ['Co A'],
+      predecessorIsbn: 'allfields-pre-a',
+      successorIsbn: 'allfields-suc-a',
+    };
+    const changed = {
+      title: 'Title B',
+      subtitle: 'Subtitle B',
+      abstract: 'Abstract B',
+      author: 'Author B',
+      publisher: 'Publisher B',
+      price: 99.99,
+      currency: 'GBP',
+      numPages: 654,
+      cover: 'https://example.com/b.png',
+      userId: 2,
+      publishedAt: '2021-03-03',
+      coAuthors: ['Co B'],
+      predecessorIsbn: null,
+      successorIsbn: 'allfields-suc-b',
+    };
+
+    it('covers every field of bookDraftSchema', () => {
+      expect(Object.keys(full).sort()).toEqual(
+        Object.keys(bookDraftSchema.shape).sort(),
+      );
+      expect(Object.keys(changed).sort()).toEqual(
+        Object.keys(full)
+          .filter((k) => k !== 'isbn')
+          .sort(),
+      );
+    });
+
+    it('POST stores and GET returns all fields', async () => {
+      const created = await http().post('/books').send(full).expect(201);
+      expect(created.body).toMatchObject(full);
+
+      const fetched = await http().get(`/books/${full.isbn}`).expect(200);
+      expect(fetched.body).toMatchObject(full);
+
+      const listed = await http()
+        .get('/books')
+        .query({ isbn: full.isbn })
+        .expect(200);
+      expect(listed.body[0]).toMatchObject(full);
+    });
+
+    it.each(Object.keys(changed))('PATCH changes only %s', async (field) => {
+      const isbn = `allfields-patch-${field}`;
+      await http()
+        .post('/books')
+        .send({ ...full, isbn })
+        .expect(201);
+
+      const value = changed[field as keyof typeof changed];
+      const res = await http()
+        .patch(`/books/${isbn}`)
+        .send({ [field]: value })
+        .expect(200);
+      expect(res.body).toMatchObject({ ...full, isbn, [field]: value });
+
+      const { body } = await http().get(`/books/${isbn}`).expect(200);
+      expect(body).toMatchObject({ ...full, isbn, [field]: value });
+    });
+
+    it('PUT replaces all fields', async () => {
+      const isbn = 'allfields-put';
+      await http()
+        .post('/books')
+        .send({ ...full, isbn })
+        .expect(201);
+
+      const res = await http()
+        .put(`/books/${isbn}`)
+        .send({ ...changed, isbn })
+        .expect(200);
+      const expected = { ...changed, isbn };
+      expect(res.body).toMatchObject(expected);
+
+      const { body } = await http().get(`/books/${isbn}`).expect(200);
+      expect(body).toMatchObject(expected);
+    });
   });
 
   it('DELETE returns 200 with empty body', async () => {
